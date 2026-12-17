@@ -115,9 +115,12 @@ variable is used, it must be Vercel's stable alias, never a per-deployment URL.
   `npx convex deploy --cmd 'npm run build' --cmd-url-env-var-name VITE_CONVEX_URL`.
   Convex functions are pushed *first*, then the frontend is built against the
   deployment that was just pushed to — so the two can't drift.
-- **`CONVEX_DEPLOY_KEY`** is set on the **Production environment only**. This
-  is a security boundary, not tidiness: a preview branch holding a production
-  key would push its functions and schema straight into prod.
+- **`CONVEX_DEPLOY_KEY`** exists twice, one per environment, and the two must
+  never swap: Production holds the **production** key, Preview a Convex
+  **preview** key (added 2026-12-17). This is a security boundary, not
+  tidiness: a preview branch holding a production key would push its
+  functions and schema straight into prod. A preview build's log must name
+  a branch-named preview deployment, never `gregarious-schnauzer-219`.
 - **Deploy keys need index-creation rights** (learned 2026-08-09): the
   original key lacked `deployment:data:view`, so any deploy that had to
   **create an index** (which reads data to backfill it) failed on Vercel,
@@ -127,10 +130,20 @@ variable is used, it must be Vercel's stable alias, never a per-deployment URL.
   2026-08-09**: Michael rotated in a full-permission production key and an
   index-creating deploy was proven green end-to-end. If this error ever
   reappears, the key was likely regenerated too narrow again.
-- **Preview builds therefore fail** at the `convex deploy` step — no key, and
-  no `.env.local` in CI to fall back on. That is the safe failure. Give Preview
-  its own *preview* deploy key if you want them green; Convex spins up throwaway
-  preview deployments for those.
+- **Preview builds** (2026-12-17): the same build command, run with the
+  preview key, makes `convex deploy` create (or reuse) a Convex preview
+  deployment named after the Git branch, and inject *its* URLs as
+  `VITE_CONVEX_URL`/`VITE_CONVEX_SITE_URL` over `.env.production`. Each
+  branch therefore gets its own empty backend — no data, no users. Until
+  then every non-`main` build failed at that step with "no Convex deployment
+  configuration found", which is what a missing key looks like.
+  Sign-in on a preview needs `JWT_PRIVATE_KEY`, `JWKS`, `OWNER_EMAIL` and
+  `SITE_URL` on that backend; they come from the Convex project's **default
+  environment variables, Preview only** — a key pair of its own, never
+  prod's — and only reach preview deployments created after they were set.
+  AI keys are deliberately not defaulted, so previews spend nothing. Known
+  gap: published `/p/…` links minted on a preview point at the production
+  domain and will not resolve.
 - `cleanUrls: true` serves `dist/app.html` at `/app` and 308s `/app.html` → `/app`.
   `trailingSlash: false` kills `/app/`, which is the one URL that would break
   relative asset resolution under `base: "./"`.
