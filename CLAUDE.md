@@ -1492,7 +1492,10 @@ persistence.
   after launch `UpdateBanner.tsx` compares `__VELLUM_BUILD__` with the
   hosted `/build.json` and, if they differ, shows the rebuild runbook above
   the tab bar (dismiss is remembered per hosted build). It exists because
-  the installed app silently lacked the AI plan card for five weeks. Verify
+  the installed app silently lacked the AI plan card for five weeks. The
+  runbook must start with `git pull --ff-only` + `npm install` (2026-12-17):
+  the build id is the local checkout's HEAD, so `npm run dist` on an
+  un-pulled checkout rebuilt the same stale app and the banner stayed. Verify
   a change to it with a scratch Playwright-Electron script that
   `route()`s `**/build.json` to a fake sha — no deploy needed.
 - **Anything that launches Electron must drop `ELECTRON_RUN_AS_NODE`**: IDE

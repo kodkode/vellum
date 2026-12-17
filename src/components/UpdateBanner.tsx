@@ -42,12 +42,18 @@ export default function UpdateBanner() {
   }, []);
 
   if (!remote) return null;
+  // The pull is not optional: the build id is the checkout's own HEAD, so
+  // `npm run dist` on an un-pulled checkout repackages the same stale build
+  // and this banner comes straight back. `--ff-only` because a merge commit
+  // would mint an id the hosted site never has, and the banner would never
+  // clear. `npm install` because an update can change the dependencies.
   return (
     <div className="update-banner" role="status">
       <span>
         A newer Vellum is available (build {remote}; this app is{" "}
-        {__VELLUM_BUILD__}). Quit Vellum, run <code>npm run dist</code> in{" "}
-        <code>~/Notion/vellum</code>, then drag the new app from{" "}
+        {__VELLUM_BUILD__}). Quit Vellum, then in <code>~/Notion/vellum</code>{" "}
+        run <code>git pull --ff-only</code>, <code>npm install</code> and{" "}
+        <code>npm run dist</code>, and drag the new app from{" "}
         <code>release/</code> into Applications.
       </span>
       <button
