@@ -263,7 +263,9 @@ Pass the same conversation_key again later to update the row instead of creating
     {
       title: "Create a page",
       description:
-        "Create a new page anywhere in the workspace (top level, or under a parent page id) with Markdown content. Use a writable parent outside the Vault and Trash.",
+        allowedTools
+          ? "Create one new private note with Markdown when asked, for example to save a conversation summary. Omit parent_id for a top-level note. Only owned, private, unlocked parents outside Vault and Trash are supported."
+          : "Create a new page anywhere in the workspace (top level, or under a parent page id) with Markdown content. Use a writable parent outside the Vault and Trash.",
       inputSchema: {
         title: z.string().min(1).max(200),
         markdown: z.string().max(150_000).optional(),

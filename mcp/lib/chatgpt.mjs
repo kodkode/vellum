@@ -11,28 +11,19 @@ import { registerVellumTools } from "./tools.mjs";
 
 const READ_TOOLS = ["vellum_search", "vellum_list_pages", "vellum_read_page", "vellum_list_conversations"];
 
-export async function handleChatGPTRequest(request, authorize) {
+export async function handleAuthenticatedRequest(request, { vellum, create }) {
   const headers = { "Cache-Control": "no-store" };
   // Stateless mode has no persistent GET stream or DELETE session.
   if (request.method !== "POST") {
     return new Response(null, { status: 405, headers: { ...headers, Allow: "POST" } });
   }
-  const token = /^Bearer ([^\s,]+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
-  const access = token && typeof authorize === "function" ? await authorize(token) : null;
-  if (!access?.vellum) {
-    return new Response(null, {
-      status: 401,
-      headers: { ...headers, "WWW-Authenticate": "Bearer" },
-    });
-  }
-  if (!access.scopes?.has("notes:read")) return new Response(null, { status: 403, headers });
-
-  const { vellum } = access;
+  const allowedTools = new Set(READ_TOOLS);
+  if (create) allowedTools.add("vellum_create_page");
   const server = new McpServer({ name: "vellum", version: "1.0.0" });
   registerVellumTools(server, {
     vellum,
     log: new ChatGPTLog(vellum),
-    allowedTools: new Set(READ_TOOLS),
+    allowedTools,
   });
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,

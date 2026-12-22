@@ -121,6 +121,21 @@ export default defineSchema({
   // functions scope to the signed-in user (see lib/auth.ts).
   ...authTables,
 
+  // One pending consent and one active ChatGPT connection per account.
+  // Bearer credentials and authorization codes are never stored in plaintext.
+  chatgptCodes: defineTable({
+    userId: v.id("users"), sessionId: v.id("authSessions"),
+    codeHash: v.string(), challenge: v.string(), resource: v.string(),
+    create: v.boolean(), expires: v.number(),
+  }).index("by_userId", ["userId"]).index("by_codeHash", ["codeHash"]),
+  chatgptGrants: defineTable({
+    userId: v.id("users"), sessionId: v.id("authSessions"),
+    resource: v.string(), create: v.boolean(),
+    accessHash: v.string(), refreshHash: v.string(), previousHash: v.optional(v.string()),
+    accessExpires: v.number(), expires: v.number(),
+  }).index("by_userId", ["userId"]).index("by_accessHash", ["accessHash"])
+    .index("by_refreshHash", ["refreshHash"]).index("by_previousHash", ["previousHash"]),
+
   // authTables.users, replicated field-for-field plus `inviteCode`: the
   // Password provider's profile() return is written verbatim to this table,
   // and it's how the sign-up form's invite code reaches the transactional

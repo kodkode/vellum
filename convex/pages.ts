@@ -35,7 +35,7 @@ async function childrenOf(ctx: MutationCtx, parentId: Id<"pages">) {
     .collect();
 }
 
-async function nextRank(ctx: MutationCtx, parentId: Id<"pages"> | undefined) {
+export async function nextRank(ctx: MutationCtx, parentId: Id<"pages"> | undefined) {
   const siblings = await ctx.db
     .query("pages")
     .withIndex("by_parent", (q) => q.eq("parentId", parentId))

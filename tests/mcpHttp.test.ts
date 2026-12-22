@@ -1,24 +1,12 @@
 import { expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { handleChatGPTRequest } from "../mcp/lib/chatgpt.mjs";
+import { handleAuthenticatedRequest } from "../mcp/lib/chatgpt.mjs";
 import { addUser, freshBackend, type TestAccessor } from "./helpers";
 import { anyApi } from "convex/server";
 import { api } from "../convex/_generated/api";
 
 const endpoint = new URL("https://vellum.test/api/mcp");
-
-test("HTTP requires authorization on each request and denies missing scopes", async () => {
-  const post = (token?: string) => new Request(endpoint, {
-    method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  expect((await handleChatGPTRequest(post("abc"))).status).toBe(401);
-  const authorize = async (token: string) => token === "no-scope" ? { vellum: {}, scopes: new Set() } : null;
-  expect((await handleChatGPTRequest(post(), authorize)).status).toBe(401);
-  expect((await handleChatGPTRequest(post("unknown"), authorize)).status).toBe(401);
-  expect((await handleChatGPTRequest(post("no-scope"), authorize)).status).toBe(403);
-  expect((await handleChatGPTRequest(new Request(endpoint), authorize)).status).toBe(405);
-});
 
 test("concurrent HTTP clients only read their own Convex workspace and cannot invoke writes", async () => {
   const backend = freshBackend();
@@ -27,7 +15,7 @@ test("concurrent HTTP clients only read their own Convex workspace and cannot in
     const user = clients.get(token);
     if (!user) return null;
     return {
-      scopes: new Set(["notes:read"]),
+      create: false,
       vellum: {
         query: (name: string, args = {}) => user.query(anyApi.pages[name.split(":")[1]], args),
         pageUrl: (id: string) => `https://vellum.test/app#/page/${id}`,
@@ -42,7 +30,11 @@ test("concurrent HTTP clients only read their own Convex workspace and cannot in
     const client = new Client({ name, version: "1" });
     const transport = new StreamableHTTPClientTransport(endpoint, {
       requestInit: { headers: { Authorization: `Bearer ${name}` } },
-      fetch: async (url, init) => handleChatGPTRequest(new Request(url, init), authorize),
+      fetch: async (url, init) => {
+        const req = new Request(url, init);
+        const auth = await authorize(req.headers.get("authorization")?.slice(7) ?? "");
+        return auth ? handleAuthenticatedRequest(req, auth) : new Response(null, { status: 401 });
+      },
     });
     await client.connect(transport);
     return { client, id, vault, as };

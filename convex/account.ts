@@ -14,6 +14,7 @@ import {
 } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { Id, TableNames } from "./_generated/dataModel";
+import { connectionFor, revokeForUser } from "./chatgpt";
 import { requireUser } from "./lib/auth";
 import { monthKey } from "./lib/quotas";
 import { assertPasswordPolicy } from "./lib/passwordPolicy";
@@ -43,6 +44,7 @@ export const me = query({
       .unique();
     return {
       email: user?.email ?? null,
+      chatgpt: await connectionFor(ctx, userId),
       aiCallsThisMonth: usage?.calls ?? 0,
       aiUsdThisMonth: (usage?.costMicroUsd ?? 0) / 1_000_000,
     };
@@ -130,6 +132,7 @@ const MAX_CARRIED_KEYS = 2000;
  *  makes the account stop working. Done in the caller's transaction so the
  *  credentials die immediately, whatever the content erase does after. */
 async function killAccount(ctx: MutationCtx, userId: Id<"users">) {
+  await revokeForUser(ctx, userId);
   const accounts = await ctx.db
     .query("authAccounts")
     .withIndex("userIdAndProvider", (q) => q.eq("userId", userId))
@@ -345,7 +348,7 @@ export const _wipeUserContent = internalMutation({
  * the last batch.
  */
 async function wipeEverythingImpl(ctx: MutationCtx) {
-  for (const table of ["authAccounts", "authSessions", "users"] as const) {
+  for (const table of ["chatgptCodes", "chatgptGrants", "authAccounts", "authSessions", "users"] as const) {
     for (const doc of await ctx.db.query(table).collect()) {
       await ctx.db.delete(table, doc._id);
     }

@@ -8,6 +8,8 @@ import schema from "../convex/schema";
 
 export const modules = import.meta.glob([
   "../convex/pages.ts",
+  "../convex/chatgpt*.ts",
+  "../convex/http.ts",
   "../convex/shares.ts",
   "../convex/ai.ts",
   "../convex/aiStreams.ts",
