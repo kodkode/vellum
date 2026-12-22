@@ -1,5 +1,5 @@
 /**
- * The "Claude" database: one row per conversation.
+ * Per-assistant conversation database: one row per conversation.
  *
  * Found (or created) by title at the root of the signed-in user's
  * workspace, with a fixed set of columns keyed by stable ids — so a user
@@ -61,41 +61,61 @@ function optionName(col, id) {
   return col?.options?.find((o) => o.id === id)?.name ?? (id == null ? null : String(id));
 }
 
-export class ClaudeLog {
-  /** @param {import("./vellum.mjs").VellumClient} vellum */
-  constructor(vellum) {
+export function visiblePage(page) {
+  return Boolean(page && !page.vault && !page.inTrash);
+}
+
+function isRow(page, dbId) {
+  return visiblePage(page) && page.type === "doc" && page.parentId === dbId;
+}
+
+// Create one instance per signed-in client. Only the transport selects the
+// profile. Tool arguments cannot redirect the log to another assistant.
+export class ConversationLog {
+  constructor(vellum, { title, icon, sources }) {
     this.vellum = vellum;
-    this.dbId = null;
+    this.title = title;
+    this.icon = icon;
+    this.sources = sources;
   }
 
-  /** The database's id and current schema, creating it on first use. */
-  async database() {
-    if (!this.dbId) {
-      const pages = await this.vellum.query("pages:list");
-      const existing = pages.find(
-        (p) =>
-          p.type === "database" &&
-          !p.vault &&
-          p.parentId === null &&
-          p.title.trim().toLowerCase() === CLAUDE_DB_TITLE.toLowerCase(),
-      );
-      this.dbId = existing
-        ? existing._id
-        : await this.vellum.mutation("pages:create", {
-            type: "database",
-            title: CLAUDE_DB_TITLE,
-            icon: CLAUDE_DB_ICON,
-          });
+  /** A read must never create a database or repair columns. */
+  async lookup(pages) {
+    const matches = pages.filter((p) =>
+      visiblePage(p) && p.type === "database" && !p.parentId &&
+      p.title.trim().toLowerCase() === this.title.toLowerCase(),
+    );
+    if (matches.length > 1) throw new Error("Multiple conversation databases have the same name");
+    const existing = matches[0];
+    if (!existing) return null;
+    const doc = await this.vellum.query("pages:get", { id: existing._id });
+    if (!visiblePage(doc) || doc.type !== "database" || doc.parentId || doc.role) {
+      throw new Error("Conversation database unavailable");
     }
-    const doc = await this.vellum.query("pages:get", { id: this.dbId });
-    if (!doc || doc.type !== "database") {
-      // Deleted or trashed since we cached it — start over once.
-      this.dbId = null;
-      throw new Error("The Claude database disappeared; retry the call");
+    if (this.title === "ChatGPT" && !doc.dbProps?.some((c) => c.id === "session" && c.type === "text")) {
+      throw new Error("An unrelated ChatGPT database already exists. Rename it before logging conversations.");
+    }
+    return doc;
+  }
+
+  /** Setup and schema repair are reserved for explicit write paths. */
+  async database(existing) {
+    let doc = existing ?? await this.lookup(await this.vellum.query("pages:list"));
+    const created = !doc;
+    if (!doc) {
+      const id = await this.vellum.mutation("pages:create", {
+        type: "database",
+        title: this.title,
+        icon: this.icon,
+      });
+      doc = await this.vellum.query("pages:get", { id });
+      if (!visiblePage(doc) || doc.type !== "database") {
+        throw new Error("Could not open the new conversation database");
+      }
     }
     let dbProps = structuredClone(doc.dbProps ?? []);
     let changed = false;
-    if (doc.dbProps === undefined || !dbProps.some((c) => COLUMNS.some((k) => k.id === c.id))) {
+    if (created) {
       // A freshly created database carries the app's Status/Tags/Date
       // starter columns; replace them with ours before any row exists.
       dbProps = structuredClone(COLUMNS);
@@ -108,8 +128,8 @@ export class ClaudeLog {
         }
       }
     }
-    if (changed) await this.vellum.mutation("pages:updateDbProps", { id: this.dbId, dbProps });
-    return { id: this.dbId, dbProps };
+    if (changed) await this.vellum.mutation("pages:updateDbProps", { id: doc._id, dbProps });
+    return { id: doc._id, dbProps };
   }
 
   /** Cell values (by column id) from human-facing fields; mints options. */
@@ -134,7 +154,7 @@ export class ClaudeLog {
   async findRow(dbId, key) {
     if (!key) return null;
     const pages = await this.vellum.query("pages:list");
-    return pages.find((p) => p.parentId === dbId && p.props?.session === key) ?? null;
+    return pages.find((p) => isRow(p, dbId) && p.props?.session === key) ?? null;
   }
 
   /**
@@ -156,14 +176,8 @@ export class ClaudeLog {
         title: fields.title,
         icon: fields.icon,
         props,
+        initialPlaintext: body ?? { blocks: [], text: "" },
       });
-      if (body && body.blocks.length) {
-        await this.vellum.mutation("pages:updateContent", {
-          id: rowId,
-          content: body.blocks,
-          text: body.text,
-        });
-      }
       return { rowId, url: this.vellum.pageUrl(rowId), created: true };
     }
 
@@ -182,7 +196,8 @@ export class ClaudeLog {
       // transcript on every turn, and an identical save would only churn
       // page history and every device's sync.
       const current = await this.vellum.query("pages:get", { id: rowId });
-      if (!current || current.contentText !== body.text) {
+      if (!isRow(current, dbId)) throw new Error("Conversation unavailable");
+      if (current.contentText !== body.text) {
         await this.vellum.mutation("pages:updateContent", {
           id: rowId,
           content: body.blocks,
@@ -195,11 +210,12 @@ export class ClaudeLog {
 
   /** Update a row's fields and/or append notes. */
   async update(rowId, changes) {
-    const { id: dbId, dbProps } = await this.database();
+    const db = await this.lookup(await this.vellum.query("pages:list"));
     const row = await this.vellum.query("pages:get", { id: rowId });
-    if (!row || row.parentId !== dbId) {
-      throw new Error("That id is not a row of the Claude database (use vellum_list_conversations to find one)");
+    if (!db || !isRow(row, db._id)) {
+      throw new Error("That id is not a row of the conversation database (use vellum_list_conversations to find one)");
     }
+    const { id: dbId, dbProps } = await this.database(db);
     const { props, dirty } = this.buildProps(dbProps, changes);
     if (dirty) await this.vellum.mutation("pages:updateDbProps", { id: dbId, dbProps });
     if (changes.title && changes.title !== row.title) {
@@ -225,11 +241,12 @@ export class ClaudeLog {
 
   /** Rows, newest first, as plain fields. */
   async listRows(filter = {}) {
-    const { id: dbId, dbProps } = await this.database();
-    const col = (id) => dbProps.find((c) => c.id === id);
     const pages = await this.vellum.query("pages:list");
+    const db = await this.lookup(pages);
+    if (!db) return [];
+    const col = (id) => db.dbProps?.find((c) => c.id === id);
     let rows = pages
-      .filter((p) => p.parentId === dbId)
+      .filter((p) => isRow(p, db._id))
       .map((p) => ({
         id: p._id,
         title: p.title,
@@ -254,7 +271,20 @@ export class ClaudeLog {
   /** A row's notes as Markdown. */
   async readRow(rowId) {
     const row = await this.vellum.query("pages:get", { id: rowId });
-    if (!row) return null;
+    const db = await this.lookup(await this.vellum.query("pages:list"));
+    if (!db || !isRow(row, db._id)) return null;
     return { title: row.title, markdown: blocksToMarkdown(row.content) };
+  }
+}
+
+export class ClaudeLog extends ConversationLog {
+  constructor(vellum) {
+    super(vellum, { title: CLAUDE_DB_TITLE, icon: CLAUDE_DB_ICON, sources: SOURCES });
+  }
+}
+
+export class ChatGPTLog extends ConversationLog {
+  constructor(vellum) {
+    super(vellum, { title: "ChatGPT", icon: "💬", sources: ["ChatGPT"] });
   }
 }

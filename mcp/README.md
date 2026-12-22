@@ -14,7 +14,7 @@ Two pieces, sharing one sign-in:
 | `mcp/server.mjs` | An MCP server Claude Desktop launches. Gives Claude tools to log the conversation, update it, list past ones, search and read your pages, create pages. | Claude calls the tools when you ask — or on its own if you give it a standing instruction (below). |
 | `mcp/hook.mjs` | A Claude Code hook. After every turn it mirrors the session's transcript into its row. | Fully automatic. |
 
-Nothing changed on the backend: both sign in as you through the app's own
+Both sign in as you through the app's own
 auth and call the ordinary page functions, so the log lives outside the
 Vault and obeys the same rules as anything typed in the app.
 
@@ -172,3 +172,28 @@ Export data**. The export is JSON; each conversation can be pushed through
 `vellum_log_conversation` (or `ClaudeLog.upsert` in `mcp/lib/claudeDb.mjs`
 from a script) with its title as the `conversation_key`, so re-running an
 import never duplicates rows.
+
+## ChatGPT integration in development
+
+The local Claude entry point and hook still select ClaudeLog. The new
+ChatGPTLog profile keeps conversation rows in a separate ChatGPT database.
+Listing conversations never initializes or repairs a database. A missing log
+returns an empty list. Ambiguous database names require manual resolution.
+
+The HTTP adapter in `lib/chatgpt.mjs` is a library with no public route.
+It supports lookup, listing and reading with the `notes:read` scope.
+Its tests use the MCP SDK and isolated Convex test users. No external
+credentials or running deployment are required.
+
+    npm test -- tests/mcp.test.ts tests/mcpHttp.test.ts tests/pages.test.ts tests/isolation.test.ts
+
+Before connecting a live client, implement OAuth discovery and authorization,
+validate tokens and scope on each request, bind the grant to the correct
+Vellum user, and support revocation. Provide a fresh scoped backend client
+per request. Never upload desktop credentials or share an owner session.
+Write tools stay disabled on this transport.
+
+Deploy the updated Convex `pages:create` validator before updating local MCP
+installations. New clients pass `initialPlaintext` even for title-only pages
+to prevent creating plaintext under Vault parents. Older clients still work
+with the new validator. During rollback, roll back local clients first.
