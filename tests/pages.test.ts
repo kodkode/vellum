@@ -1209,3 +1209,28 @@ test("a replayed offline create inherits a parent trashed meanwhile", async () =
   expect(back?.inTrash).toBeFalsy();
   expect(back?.parentId).toBe(parent);
 });
+
+test("plaintext imports store title, body and searchable text in one create", async () => {
+  const ctx = await t();
+  const blocks = [{ type: "paragraph", content: [{ type: "text", text: "albatross" }] }];
+  const id = await ctx.mutation(api.pages.create, {
+    type: "doc", title: "Birds", initialPlaintext: { blocks, text: "albatross" },
+  });
+  expect(await ctx.query(api.pages.get, { id })).toMatchObject({
+    content: blocks, contentText: "albatross", searchText: "Birds albatross",
+  });
+  expect(await ctx.query(api.pages.search, { term: "albatross" })).toMatchObject([{ _id: id }]);
+});
+
+test("plaintext imports cannot create a Vault root or child, even without a body", async () => {
+  const ctx = await t();
+  const parentId = await ctx.mutation(api.pages.create, { type: "doc", vault: true });
+  for (const initialPlaintext of [{ blocks: [], text: "" }, { blocks: [{ type: "paragraph" }], text: "secret" }]) {
+    for (const location of [{ parentId }, { vault: true }]) {
+      await expect(ctx.mutation(api.pages.create, {
+        type: "doc", title: "plaintext", initialPlaintext, ...location,
+      })).rejects.toThrow(/Vault/);
+    }
+  }
+  expect(await ctx.query(api.pages.list, {})).toHaveLength(1);
+});

@@ -1,5 +1,7 @@
-import { convexAuth } from "@convex-dev/auth/server";
-import { Password } from "@convex-dev/auth/providers/Password";
+import { convexAuth, createAccount, retrieveAccount } from "@convex-dev/auth/server";
+import { ConvexCredentials } from "@convex-dev/auth/providers/ConvexCredentials";
+import { preparePassword, preparedCrypto } from "./lib/passwordCredential";
+import { MAX_FAILED_ATTEMPTS_PER_HOUR } from "./lib/passwordFormat";
 import { ConvexError } from "convex/values";
 import { DataModel } from "./_generated/dataModel";
 import { MutationCtx } from "./_generated/server";
@@ -25,26 +27,31 @@ import { assertPasswordPolicy } from "./lib/passwordPolicy";
  */
 export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   providers: [
-    Password<DataModel>({
-      // Runs on signUp / password reset only — never on signIn, so an
-      // existing account keeps working regardless of when it was created.
-      validatePasswordRequirements: assertPasswordPolicy,
-      profile(params) {
-        const email = String(params.email ?? "")
-          .toLowerCase()
-          .trim();
+    ConvexCredentials<DataModel>({
+      id: "password",
+      crypto: preparedCrypto,
+      async authorize(params, ctx) {
+        const flow = params.flow;
+        if (flow !== "signUp" && flow !== "signIn") throw new Error("Invalid authentication flow");
+        const email = String(params.email ?? "").toLowerCase().trim();
         if (!email) throw new ConvexError("An email address is required.");
-        // Only relevant for the signUp flow; profile() must stay synchronous
-        // (its result is not awaited), so validation happens in the callback
-        // below, where a database transaction is available.
-        const inviteCode = String(params.inviteCode ?? "").trim();
-        if (params.flow === "signUp" && inviteCode) {
-          return { email, inviteCode };
-        }
-        return { email };
+        if (typeof params.password !== "string" || !params.password) throw new Error("Invalid credentials");
+        if (flow === "signUp") assertPasswordPolicy(params.password);
+        const secret = await preparePassword(ctx, email, params.password);
+        const account = { id: email, secret };
+        const result = flow === "signUp"
+          ? await createAccount(ctx, {
+              provider: "password", account,
+              profile: { email, ...(typeof params.inviteCode === "string" && params.inviteCode.trim()
+                ? { inviteCode: params.inviteCode.trim() } : {}) },
+              shouldLinkViaEmail: false, shouldLinkViaPhone: false,
+            })
+          : await retrieveAccount(ctx, { provider: "password", account });
+        return { userId: result.user._id };
       },
     }),
   ],
+  signIn: { maxFailedAttempsPerHour: MAX_FAILED_ATTEMPTS_PER_HOUR },
   callbacks: {
     async afterUserCreatedOrUpdated(genericCtx, args) {
       // Only gate brand-new accounts; sign-ins to existing ones pass.

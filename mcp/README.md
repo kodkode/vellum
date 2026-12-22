@@ -14,7 +14,7 @@ Two pieces, sharing one sign-in:
 | `mcp/server.mjs` | An MCP server Claude Desktop launches. Gives Claude tools to log the conversation, update it, list past ones, search and read your pages, create pages. | Claude calls the tools when you ask — or on its own if you give it a standing instruction (below). |
 | `mcp/hook.mjs` | A Claude Code hook. After every turn it mirrors the session's transcript into its row. | Fully automatic. |
 
-Nothing changed on the backend: both sign in as you through the app's own
+Both sign in as you through the app's own
 auth and call the ordinary page functions, so the log lives outside the
 Vault and obeys the same rules as anything typed in the app.
 
@@ -172,3 +172,69 @@ Export data**. The export is JSON; each conversation can be pushed through
 `vellum_log_conversation` (or `ClaudeLog.upsert` in `mcp/lib/claudeDb.mjs`
 from a script) with its title as the `conversation_key`, so re-running an
 import never duplicates rows.
+
+## Connect ChatGPT to Vellum
+
+Vellum serves a stateless MCP endpoint at `<CONVEX_SITE_URL>/mcp`.
+The Claude Desktop server and Claude Code hook still run locally.
+ChatGPT uses Vellum sign-in and a separate OAuth grant for each account.
+It needs no desktop token, shared account password, or OpenAI API key.
+
+### Set up a test connection
+
+1. Use a separate Convex deployment with Vellum Auth configured and a
+   test account containing sample notes. Deploy the Convex functions and
+   schema from this branch to that environment before updating the client.
+   Use the matching Vite build with `VITE_CONVEX_URL` set to that deployment's
+   `.convex.cloud` address. Check the build environment carefully because
+   the repository has a production default.
+2. In that Convex deployment's environment variables, set
+   `MCP_APP_ORIGIN` to the HTTPS origin serving that build, with no path or
+   trailing slash. Use a stable URL accessible to the signed-in browser.
+   The production value for the current site would be
+   `https://vellum-gilt.vercel.app`. Convex supplies `CONVEX_SITE_URL`.
+   The MCP and OAuth HTTP routes return 404 until the origin is configured.
+3. Open `<CONVEX_SITE_URL>/.well-known/oauth-protected-resource/mcp`.
+   Confirm the resource matches the intended deployment's HTTPS
+   `.convex.site/mcp` address. A POST to that address without credentials
+   should return 401 with a metadata challenge. A browser GET returns 405.
+4. In ChatGPT's custom MCP server form, name the connection **Vellum**,
+   enter the resource URL, select OAuth and use automatic client discovery
+   (CIMD). Leave manual credentials empty. Sign in on the Vellum site,
+   check the email and choose whether to grant access. Cancel leaves any
+   previous connection intact.
+5. Try “Find my Vellum note about the sample trip and summarize it.”
+   With the creation option checked, try “Save this summary as a new
+   Vellum note called Sample trip.” Check the returned link, then use
+   **Vellum → Settings → Security → Disconnect ChatGPT** and verify that
+   further calls require sign-in. Reconnect and refresh ChatGPT's tool list
+   after changing permissions.
+
+### Permissions and limits
+
+- Read access includes owned documents and database rows, including
+  those shared by the owner. Vault, Trash, and pages owned by others
+  are excluded. Search considers up to 20 hits, and the outline considers
+  up to 2,000 pages. Conversation listing reads an existing ChatGPT
+  database. It returns an empty list when there is none.
+- Creation is off by default. The checkbox appears only when the client
+  requests `notes:create`. A new page can be top-level or inside an owned,
+  writable private tree. There are no update, delete, share, or automatic
+  conversation logging tools. A saved summary is an ordinary note.
+- Only ChatGPT's pinned client document and stable callback are supported.
+  See [OpenAI's OAuth guide](https://developers.openai.com/plugins/build/auth).
+  The server uses S256 PKCE, single-use two-minute codes, opaque one-hour
+  access tokens and rotating refresh tokens. Reusing the previous refresh
+  token revokes the grant. A grant ends with its Vellum session or after
+  30 days, whichever comes first. A new connection replaces the old one.
+- To pause all connections, unset `MCP_APP_ORIGIN`. This does not erase
+  existing grants. Disconnect in Vellum to revoke a grant permanently.
+  On rollback, roll back desktop clients before the server because new
+  desktop imports rely on the updated `initialPlaintext` validator.
+
+### Local verification
+
+Run `npm test -- tests/chatgpt.test.ts tests/mcpHttp.test.ts tests/mcp.test.ts`.
+The tests use isolated Convex records, simulated ChatGPT client metadata
+and the MCP SDK. Complete the hosted sign-in check above before rolling
+out to production.

@@ -14,7 +14,7 @@ import {
   titleFromPrompt,
   transcriptToMarkdown,
 } from "../mcp/lib/transcript.mjs";
-import { CLAUDE_DB_TITLE, COLUMNS, ClaudeLog } from "../mcp/lib/claudeDb.mjs";
+import { CLAUDE_DB_TITLE, COLUMNS, ClaudeLog, ChatGPTLog } from "../mcp/lib/claudeDb.mjs";
 import { registerVellumTools } from "../mcp/lib/tools.mjs";
 import { parseAnchor } from "../src/lib/anchors";
 
@@ -100,7 +100,10 @@ class FakeVellum {
     };
     switch (name) {
       case "pages:create": {
+        const initial = args.initialPlaintext as { blocks: unknown[]; text: string } | undefined;
         const id = this.seed({
+          content: initial?.blocks,
+          contentText: initial?.text,
           title: (args.title as string) ?? "",
           type: args.type as "doc" | "database",
           parentId: (args.parentId as string) ?? null,
@@ -341,15 +344,92 @@ describe("ClaudeLog", () => {
 });
 
 describe("MCP tools", () => {
-  async function connect(fake: FakeVellum) {
+  async function connect(fake: FakeVellum, allowedTools?: Set<string>, log = new ClaudeLog(fake as never)) {
     const server = new McpServer({ name: "test", version: "0" });
-    registerVellumTools(server, { log: new ClaudeLog(fake as never), vellum: fake as never });
+    registerVellumTools(server, { log, vellum: fake as never, allowedTools });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
     const client = new Client({ name: "test-client", version: "0" });
     await client.connect(clientTransport);
     return client;
   }
+
+  test("listing is read-only even with a missing database or incomplete columns", async () => {
+    const fake = new FakeVellum();
+    const client = await connect(fake, new Set(["vellum_list_conversations"]));
+    const list = () => client.callTool({ name: "vellum_list_conversations", arguments: {} });
+    expect((await list()).structuredContent).toMatchObject({ count: 0 });
+    expect(fake.pages.size).toBe(0);
+    const id = fake.seed({ title: "Claude", type: "database", dbProps: [] });
+    fake.seed({ title: "row", type: "doc", parentId: id });
+    fake.seed({ title: "hidden", type: "doc", parentId: id, vault: true });
+    expect((await list()).structuredContent).toMatchObject({ count: 1 });
+    expect(fake.pages.get(id)?.dbProps).toEqual([]);
+    expect(fake.log.every((op) => ["pages:list", "pages:get"].includes(op))).toBe(true);
+    await client.close();
+  });
+
+  test("restricted clients cannot discover or call disallowed writes", async () => {
+    const fake = new FakeVellum();
+    const client = await connect(fake, new Set(["vellum_search", "vellum_read_page"]));
+    expect((await client.listTools()).tools.map(t => t.name).sort()).toEqual(["vellum_read_page", "vellum_search"]);
+    const result = await client.callTool({ name: "vellum_create_page", arguments: { title: "no" } });
+    expect(result.isError).toBe(true);
+    expect(fake.log).toEqual([]);
+    await client.close();
+  });
+
+  test("only visible writable parents accept plaintext, including title-only pages", async () => {
+    const fake = new FakeVellum();
+    const client = await connect(fake);
+    const vault = fake.seed({ title: "vault", type: "doc", vault: true });
+    const trash = fake.seed({ title: "trash", type: "doc", inTrash: true });
+    const parent = fake.seed({ title: "ok", type: "doc" });
+    const create = (parent_id: string, markdown?: string) => client.callTool({
+      name: "vellum_create_page", arguments: { parent_id, title: "test", markdown },
+    });
+    for (const id of [vault, trash, "missing"]) {
+      expect((await create(id)).isError).toBe(true);
+      expect((await create(id, "body")).isError).toBe(true);
+      expect((await client.callTool({ name: "vellum_read_page", arguments: { page_id: id } })).isError).toBe(true);
+    }
+    expect(fake.log).not.toContain("pages:create");
+    const result = await create(parent, "# Title");
+    expect(fake.pages.get((result.structuredContent as { id: string }).id)).toMatchObject({
+      parentId: parent, contentText: "Title",
+    });
+    expect(fake.log.filter(op => op === "pages:create")).toHaveLength(1);
+    expect(fake.log).not.toContain("pages:updateContent");
+    await client.close();
+  });
+
+  test("ChatGPT and Claude log identical session keys independently", async () => {
+    const fake = new FakeVellum();
+    const claude = await connect(fake);
+    const chat = await connect(fake, undefined, new ChatGPTLog(fake as never));
+    const save = (client: Client, title: string) => client.callTool({
+      name: "vellum_log_conversation", arguments: { title, summary: "ok", conversation_key: "same" },
+    });
+    const first = await save(claude, "Claude session");
+    const second = await save(chat, "ChatGPT session");
+    const id = (second.structuredContent as { row_id: string }).row_id;
+    expect(fake.pages.get(id)?.props?.source).toBe("chatgpt");
+    expect((await save(chat, "updated")).structuredContent).toMatchObject({ row_id: id, created: false });
+    expect((await chat.callTool({ name: "vellum_update_conversation", arguments: {
+      row_id: (first.structuredContent as { row_id: string }).row_id, title: "invalid",
+    } })).isError).toBe(true);
+    expect((await new ClaudeLog(fake as never).listRows()).map(r => r.title)).toEqual(["Claude session"]);
+    expect((await new ChatGPTLog(fake as never).listRows()).map(r => r.title)).toEqual(["updated"]);
+    await Promise.all([claude.close(), chat.close()]);
+  });
+
+  test("an unrelated ChatGPT database is never repurposed", async () => {
+    const fake = new FakeVellum();
+    fake.seed({ title: "ChatGPT", type: "database", dbProps: [] });
+    const log = new ChatGPTLog(fake as never);
+    await expect(log.database()).rejects.toThrow(/unrelated/);
+    expect(fake.log).toEqual(["pages:list", "pages:get"]);
+  });
 
   test("exposes the tool set and logs through it", async () => {
     const fake = new FakeVellum();

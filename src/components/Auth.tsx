@@ -90,9 +90,12 @@ function authErrorMessage(err: unknown, flow: "signIn" | "signUp"): string {
   if (err instanceof ConvexError && typeof err.data === "string") {
     return err.data;
   }
+  if (err instanceof Error && /execution timed out/i.test(err.message)) {
+    return "The server took too long to respond. Please try again.";
+  }
   return flow === "signIn"
     ? "Sign-in failed — check the email and password."
-    : "Could not create the account — check the password requirements.";
+    : "Couldn’t finish setup. Try signing in if you already have an account, or check your invite and try again.";
 }
 
 function LoginScreen() {

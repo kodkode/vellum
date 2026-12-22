@@ -1,7 +1,6 @@
 import { v, ConvexError } from "convex/values";
 import {
   invalidateSessions,
-  modifyAccountCredentials,
   retrieveAccount,
 } from "@convex-dev/auth/server";
 import {
@@ -14,8 +13,10 @@ import {
 } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { Id, TableNames } from "./_generated/dataModel";
+import { connectionFor, revokeForUser } from "./chatgpt";
 import { requireUser } from "./lib/auth";
 import { monthKey } from "./lib/quotas";
+import { preparePassword } from "./lib/passwordCredential";
 import { assertPasswordPolicy } from "./lib/passwordPolicy";
 import { collectStorageKeys, storageKeyFromUrl } from "./lib/fileRefs";
 
@@ -43,6 +44,7 @@ export const me = query({
       .unique();
     return {
       email: user?.email ?? null,
+      chatgpt: await connectionFor(ctx, userId),
       aiCallsThisMonth: usage?.calls ?? 0,
       aiUsdThisMonth: (usage?.costMicroUsd ?? 0) / 1_000_000,
     };
@@ -65,7 +67,7 @@ async function verifyOwnPassword(
   ctx: ActionCtx,
   userId: Id<"users">,
   password: string,
-): Promise<string> {
+) {
   const email: string | null = await ctx.runQuery(internal.account._userEmail, {
     userId,
   });
@@ -73,27 +75,27 @@ async function verifyOwnPassword(
     throw new ConvexError("This account has no email on record.");
   }
   try {
-    await retrieveAccount(ctx as unknown as AuthActionCtx, {
+    const secret = await preparePassword(ctx, email, password);
+    const { account, user } = await retrieveAccount(ctx, {
       provider: "password",
-      account: { id: email, secret: password },
+      account: { id: email, secret },
     });
+    if (user._id !== userId) throw new Error("Invalid credentials");
+    return { accountId: account._id, secret };
   } catch {
     throw new ConvexError("The current password is incorrect.");
   }
-  return email;
 }
 
 export const changePassword = action({
   args: { currentPassword: v.string(), newPassword: v.string() },
   handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
-    const email = await verifyOwnPassword(ctx, userId, args.currentPassword);
+    const { accountId, secret } = await verifyOwnPassword(ctx, userId, args.currentPassword);
     // Same policy sign-up enforces; a password change can't weaken it.
     assertPasswordPolicy(args.newPassword);
-    await modifyAccountCredentials(ctx as unknown as AuthActionCtx, {
-      provider: "password",
-      account: { id: email, secret: args.newPassword },
-    });
+    const replacement = await ctx.runAction(internal.passwordNode.derive, { password: args.newPassword });
+    await ctx.runMutation(internal.passwordData.replace, { accountId, expected: secret, replacement });
   },
 });
 
@@ -130,6 +132,7 @@ const MAX_CARRIED_KEYS = 2000;
  *  makes the account stop working. Done in the caller's transaction so the
  *  credentials die immediately, whatever the content erase does after. */
 async function killAccount(ctx: MutationCtx, userId: Id<"users">) {
+  await revokeForUser(ctx, userId);
   const accounts = await ctx.db
     .query("authAccounts")
     .withIndex("userIdAndProvider", (q) => q.eq("userId", userId))
@@ -345,7 +348,7 @@ export const _wipeUserContent = internalMutation({
  * the last batch.
  */
 async function wipeEverythingImpl(ctx: MutationCtx) {
-  for (const table of ["authAccounts", "authSessions", "users"] as const) {
+  for (const table of ["chatgptCodes", "chatgptGrants", "authAccounts", "authSessions", "users"] as const) {
     for (const doc of await ctx.db.query(table).collect()) {
       await ctx.db.delete(table, doc._id);
     }

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuthActions } from "@convex-dev/auth/react";
 import Modal from "./ui/Modal";
+import { ChatGPTConnection } from "./ChatGPTConnection";
 import { IS_MOCK, useAccount } from "../data";
 import { useNav } from "../state";
 import { PASSWORD_RULES, unmetPasswordRules } from "../../convex/lib/passwordPolicy";
@@ -62,6 +63,7 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
           <h3>Security</h3>
           <VaultRow />
           <TouchIdRow />
+          {!IS_MOCK && <ChatGPTConnection />}
           {!vaultRootId() && !window.vellum?.touchId && (
             <p className="settings-note">
               Create a Vault (or use the Mac app for Touch ID) and its

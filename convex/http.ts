@@ -4,14 +4,17 @@ import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { renderPublicPage } from "./lib/publicHtml";
 
+import { mountChatGPT } from "./chatgptHttp";
+
 const http = httpRouter();
 
 auth.addHttpRoutes(http);
+mountChatGPT(http);
 
 /**
  * Publicly served copy of a page the owner chose to publish.
  *
- * This is the one route in the app that deliberately runs without
+ * This page display route deliberately runs without
  * authentication. Its access control is the slug: only a page carrying that
  * exact `publicSlug` (and not trashed) resolves, and `pages.bySlug` returns
  * just the fields rendered here — no ids, no children, no sibling pages.

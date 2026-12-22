@@ -35,7 +35,7 @@ async function childrenOf(ctx: MutationCtx, parentId: Id<"pages">) {
     .collect();
 }
 
-async function nextRank(ctx: MutationCtx, parentId: Id<"pages"> | undefined) {
+export async function nextRank(ctx: MutationCtx, parentId: Id<"pages"> | undefined) {
   const siblings = await ctx.db
     .query("pages")
     .withIndex("by_parent", (q) => q.eq("parentId", parentId))
@@ -274,6 +274,12 @@ export const create = mutation({
     props: v.optional(v.record(v.string(), v.any())),
     // True only when creating the vault root itself; children inherit below.
     vault: v.optional(v.boolean()),
+    // A plaintext client supplies this even for an empty document. Check
+    // the parent and insert the body together, without a follow-up write.
+    initialPlaintext: v.optional(v.object({
+      blocks: v.array(v.any()),
+      text: v.string(),
+    })),
   },
   handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
@@ -309,6 +315,10 @@ export const create = mutation({
     // Vault membership is inherited server-side so a buggy client can't
     // create a plaintext-indexed page inside the encrypted subtree.
     const vault = args.vault || parent?.vault ? true : undefined;
+    const initial = args.initialPlaintext;
+    if (initial && (vault || args.type !== "doc")) {
+      throw new ConvexError("Plaintext imports require a document outside the Vault");
+    }
     if (vault && args.type === "database") {
       throw new Error("Databases inside the Vault are not supported yet");
     }
@@ -323,7 +333,12 @@ export const create = mutation({
       icon: args.icon,
       props: args.props,
       vault,
-      searchText: vault ? "" : (args.title ?? ""),
+      searchText: vault ? "" : [args.title, initial?.text].filter(Boolean).join(" "),
+      ...(initial?.blocks.length ? {
+        content: initial.blocks,
+        contentText: initial.text,
+        contentUpdatedAt: now,
+      } : {}),
       updatedAt: now,
       ...(args.type === "database"
         ? {
