@@ -15,6 +15,7 @@ export const modules = import.meta.glob([
   "../convex/aiStreams.ts",
   "../convex/aiThreads.ts",
   "../convex/account.ts",
+  "../convex/auth.ts",
   "../convex/admin.ts",
   "../convex/files.ts",
   "../convex/versions.ts",
