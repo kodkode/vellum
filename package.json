@@ -34,7 +34,6 @@
     "@mantine/core": "^9.6.2",
     "@mantine/hooks": "^9.6.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@noble/hashes": "1.8.2",
     "@oslojs/crypto": "1.0.1",
     "convex": "^1.46.0",
     "emoji-picker-react": "^4.22.2",

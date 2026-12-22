@@ -1,7 +1,6 @@
 import { v, ConvexError } from "convex/values";
 import {
   invalidateSessions,
-  modifyAccountCredentials,
   retrieveAccount,
 } from "@convex-dev/auth/server";
 import {
@@ -17,6 +16,7 @@ import { Id, TableNames } from "./_generated/dataModel";
 import { connectionFor, revokeForUser } from "./chatgpt";
 import { requireUser } from "./lib/auth";
 import { monthKey } from "./lib/quotas";
+import { preparePassword } from "./lib/passwordCredential";
 import { assertPasswordPolicy } from "./lib/passwordPolicy";
 import { collectStorageKeys, storageKeyFromUrl } from "./lib/fileRefs";
 
@@ -67,7 +67,7 @@ async function verifyOwnPassword(
   ctx: ActionCtx,
   userId: Id<"users">,
   password: string,
-): Promise<string> {
+) {
   const email: string | null = await ctx.runQuery(internal.account._userEmail, {
     userId,
   });
@@ -75,27 +75,27 @@ async function verifyOwnPassword(
     throw new ConvexError("This account has no email on record.");
   }
   try {
-    await retrieveAccount(ctx as unknown as AuthActionCtx, {
+    const secret = await preparePassword(ctx, email, password);
+    const { account, user } = await retrieveAccount(ctx, {
       provider: "password",
-      account: { id: email, secret: password },
+      account: { id: email, secret },
     });
+    if (user._id !== userId) throw new Error("Invalid credentials");
+    return { accountId: account._id, secret };
   } catch {
     throw new ConvexError("The current password is incorrect.");
   }
-  return email;
 }
 
 export const changePassword = action({
   args: { currentPassword: v.string(), newPassword: v.string() },
   handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
-    const email = await verifyOwnPassword(ctx, userId, args.currentPassword);
+    const { accountId, secret } = await verifyOwnPassword(ctx, userId, args.currentPassword);
     // Same policy sign-up enforces; a password change can't weaken it.
     assertPasswordPolicy(args.newPassword);
-    await modifyAccountCredentials(ctx as unknown as AuthActionCtx, {
-      provider: "password",
-      account: { id: email, secret: args.newPassword },
-    });
+    const replacement = await ctx.runAction(internal.passwordNode.derive, { password: args.newPassword });
+    await ctx.runMutation(internal.passwordData.replace, { accountId, expected: secret, replacement });
   },
 });
 

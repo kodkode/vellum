@@ -29,6 +29,8 @@ import type * as lib_invites from "../lib/invites.js";
 import type * as lib_linkMeta from "../lib/linkMeta.js";
 import type * as lib_openrouter from "../lib/openrouter.js";
 import type * as lib_pageLinks from "../lib/pageLinks.js";
+import type * as lib_passwordCredential from "../lib/passwordCredential.js";
+import type * as lib_passwordFormat from "../lib/passwordFormat.js";
 import type * as lib_passwordPolicy from "../lib/passwordPolicy.js";
 import type * as lib_publicHtml from "../lib/publicHtml.js";
 import type * as lib_quotas from "../lib/quotas.js";
@@ -40,6 +42,8 @@ import type * as lib_websearch from "../lib/websearch.js";
 import type * as linkPreview from "../linkPreview.js";
 import type * as migrate from "../migrate.js";
 import type * as pages from "../pages.js";
+import type * as passwordData from "../passwordData.js";
+import type * as passwordNode from "../passwordNode.js";
 import type * as shares from "../shares.js";
 import type * as versions from "../versions.js";
 
@@ -71,6 +75,8 @@ declare const fullApi: ApiFromModules<{
   "lib/linkMeta": typeof lib_linkMeta;
   "lib/openrouter": typeof lib_openrouter;
   "lib/pageLinks": typeof lib_pageLinks;
+  "lib/passwordCredential": typeof lib_passwordCredential;
+  "lib/passwordFormat": typeof lib_passwordFormat;
   "lib/passwordPolicy": typeof lib_passwordPolicy;
   "lib/publicHtml": typeof lib_publicHtml;
   "lib/quotas": typeof lib_quotas;
@@ -82,6 +88,8 @@ declare const fullApi: ApiFromModules<{
   linkPreview: typeof linkPreview;
   migrate: typeof migrate;
   pages: typeof pages;
+  passwordData: typeof passwordData;
+  passwordNode: typeof passwordNode;
   shares: typeof shares;
   versions: typeof versions;
 }>;
